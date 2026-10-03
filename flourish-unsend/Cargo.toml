@@ -3,7 +3,7 @@ name = "flourish-unsend"
 version = "0.2.0"
 authors = ["Tamme Schichler <tamme@schichler.dev>"]
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.100"
 description = "Convenient and full-featured signals for Rust (thread-local variant)."
 # documentation intentionally defaulted.
 readme = true

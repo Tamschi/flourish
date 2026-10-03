@@ -114,7 +114,7 @@
 
 #![allow(unused_imports)] // Used by documentation.
 
-use std::{borrow::Borrow, ops::Deref};
+use std::{alloc::Allocator, borrow::Borrow, ops::Deref};
 
 use isoprenoid_unsend::runtime::SignalsRuntimeRef;
 
@@ -157,9 +157,10 @@ impl<
 		T: 'a + ?Sized,
 		S: 'a + Sized + UnmanagedSignal<T, SR>,
 		SR: 'a + SignalsRuntimeRef,
-	> From<&'r Signal<T, S, SR>> for &'r SignalDyn<'a, T, SR>
+		A: StaticAllocator,
+	> From<&'r Signal<T, S, SR, A>> for &'r SignalDyn<'a, T, SR, A>
 {
-	fn from(value: &'r Signal<T, S, SR>) -> Self {
+	fn from(value: &'r Signal<T, S, SR, A>) -> Self {
 		value
 	}
 }
@@ -170,26 +171,32 @@ impl<
 		T: 'a + ?Sized,
 		S: 'a + Sized + UnmanagedSignalCell<T, SR>,
 		SR: 'a + SignalsRuntimeRef,
-	> From<&'r Signal<T, S, SR>> for &'r SignalDynCell<'a, T, SR>
+		A: StaticAllocator,
+	> From<&'r Signal<T, S, SR, A>> for &'r SignalDynCell<'a, T, SR, A>
 {
-	fn from(value: &'r Signal<T, S, SR>) -> Self {
+	fn from(value: &'r Signal<T, S, SR, A>) -> Self {
 		value
 	}
 }
 
 /// Since 0.1.2.
-impl<'r, 'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef> From<&'r SignalDynCell<'a, T, SR>>
-	for &'r SignalDyn<'a, T, SR>
+impl<'r, 'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef, A: StaticAllocator>
+	From<&'r SignalDynCell<'a, T, SR, A>> for &'r SignalDyn<'a, T, SR, A>
 {
-	fn from(value: &'r SignalDynCell<'a, T, SR>) -> Self {
+	fn from(value: &'r SignalDynCell<'a, T, SR, A>) -> Self {
 		value
 	}
 }
 
-impl<'a, T: 'a + ?Sized, S: 'a + Sized + UnmanagedSignal<T, SR>, SR: 'a + SignalsRuntimeRef>
-	From<SignalRc<T, S, SR>> for SignalRcDyn<'a, T, SR>
+impl<
+		'a,
+		T: 'a + ?Sized,
+		S: 'a + Sized + UnmanagedSignal<T, SR>,
+		SR: 'a + SignalsRuntimeRef,
+		A: StaticAllocator,
+	> From<SignalRc<T, S, SR, A>> for SignalRcDyn<'a, T, SR, A>
 {
-	fn from(value: SignalRc<T, S, SR>) -> Self {
+	fn from(value: SignalRc<T, S, SR, A>) -> Self {
 		value.into_dyn()
 	}
 }
@@ -199,26 +206,32 @@ impl<
 		T: 'a + ?Sized,
 		S: 'a + Sized + UnmanagedSignalCell<T, SR>,
 		SR: 'a + SignalsRuntimeRef,
-	> From<SignalRc<T, S, SR>> for SignalRcDynCell<'a, T, SR>
+		A: StaticAllocator,
+	> From<SignalRc<T, S, SR, A>> for SignalRcDynCell<'a, T, SR, A>
 {
-	fn from(value: SignalRc<T, S, SR>) -> Self {
+	fn from(value: SignalRc<T, S, SR, A>) -> Self {
 		value.into_dyn_cell()
 	}
 }
 
 /// Since 0.1.2.
-impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef> From<SignalRcDynCell<'a, T, SR>>
-	for SignalRcDyn<'a, T, SR>
+impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef, A: StaticAllocator>
+	From<SignalRcDynCell<'a, T, SR, A>> for SignalRcDyn<'a, T, SR, A>
 {
-	fn from(value: SignalRcDynCell<'a, T, SR>) -> Self {
+	fn from(value: SignalRcDynCell<'a, T, SR, A>) -> Self {
 		value.into_read_only()
 	}
 }
 
-impl<'a, T: 'a + ?Sized, S: 'a + Sized + UnmanagedSignal<T, SR>, SR: 'a + SignalsRuntimeRef>
-	From<SignalWeak<T, S, SR>> for SignalWeakDyn<'a, T, SR>
+impl<
+		'a,
+		T: 'a + ?Sized,
+		S: 'a + Sized + UnmanagedSignal<T, SR>,
+		SR: 'a + SignalsRuntimeRef,
+		A: StaticAllocator,
+	> From<SignalWeak<T, S, SR, A>> for SignalWeakDyn<'a, T, SR, A>
 {
-	fn from(value: SignalWeak<T, S, SR>) -> Self {
+	fn from(value: SignalWeak<T, S, SR, A>) -> Self {
 		value.into_dyn()
 	}
 }
@@ -228,26 +241,32 @@ impl<
 		T: 'a + ?Sized,
 		S: 'a + Sized + UnmanagedSignalCell<T, SR>,
 		SR: 'a + SignalsRuntimeRef,
-	> From<SignalWeak<T, S, SR>> for SignalWeakDynCell<'a, T, SR>
+		A: StaticAllocator,
+	> From<SignalWeak<T, S, SR, A>> for SignalWeakDynCell<'a, T, SR, A>
 {
-	fn from(value: SignalWeak<T, S, SR>) -> Self {
+	fn from(value: SignalWeak<T, S, SR, A>) -> Self {
 		value.into_dyn_cell()
 	}
 }
 
 /// Since 0.1.2.
-impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef> From<SignalWeakDynCell<'a, T, SR>>
-	for SignalWeakDyn<'a, T, SR>
+impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef, A: StaticAllocator>
+	From<SignalWeakDynCell<'a, T, SR, A>> for SignalWeakDyn<'a, T, SR, A>
 {
-	fn from(value: SignalWeakDynCell<'a, T, SR>) -> Self {
+	fn from(value: SignalWeakDynCell<'a, T, SR, A>) -> Self {
 		value.into_read_only()
 	}
 }
 
-impl<'a, T: 'a + ?Sized, S: 'a + Sized + UnmanagedSignal<T, SR>, SR: 'a + SignalsRuntimeRef>
-	From<Subscription<T, S, SR>> for SubscriptionDyn<'a, T, SR>
+impl<
+		'a,
+		T: 'a + ?Sized,
+		S: 'a + Sized + UnmanagedSignal<T, SR>,
+		SR: 'a + SignalsRuntimeRef,
+		A: StaticAllocator,
+	> From<Subscription<T, S, SR, A>> for SubscriptionDyn<'a, T, SR, A>
 {
-	fn from(value: Subscription<T, S, SR>) -> Self {
+	fn from(value: Subscription<T, S, SR, A>) -> Self {
 		value.into_dyn()
 	}
 }
@@ -257,34 +276,39 @@ impl<
 		T: 'a + ?Sized,
 		S: 'a + Sized + UnmanagedSignalCell<T, SR>,
 		SR: 'a + SignalsRuntimeRef,
-	> From<Subscription<T, S, SR>> for SubscriptionDynCell<'a, T, SR>
+		A: StaticAllocator,
+	> From<Subscription<T, S, SR, A>> for SubscriptionDynCell<'a, T, SR, A>
 {
-	fn from(value: Subscription<T, S, SR>) -> Self {
+	fn from(value: Subscription<T, S, SR, A>) -> Self {
 		value.into_dyn_cell()
 	}
 }
 
 /// Since 0.1.2.
-impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef> From<SubscriptionDynCell<'a, T, SR>>
-	for SubscriptionDyn<'a, T, SR>
+impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef, A: StaticAllocator>
+	From<SubscriptionDynCell<'a, T, SR, A>> for SubscriptionDyn<'a, T, SR, A>
 {
-	fn from(value: SubscriptionDynCell<'a, T, SR>) -> Self {
+	fn from(value: SubscriptionDynCell<'a, T, SR, A>) -> Self {
 		value.into_read_only()
 	}
 }
 
-impl<T: ?Sized, S: Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> From<S>
-	for SignalRc<T, S, SR>
+impl<
+		T: ?Sized,
+		S: Sized + UnmanagedSignal<T, SR>,
+		SR: SignalsRuntimeRef,
+		A: StaticAllocator + Default,
+	> From<S> for SignalRc<T, S, SR, A>
 {
 	fn from(value: S) -> Self {
-		Self::new(value)
+		Self::new_in(value, A::default())
 	}
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> From<&Signal<T, S, SR>>
-	for SignalRc<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator>
+	From<&Signal<T, S, SR, A>> for SignalRc<T, S, SR, A>
 {
-	fn from(value: &Signal<T, S, SR>) -> Self {
+	fn from(value: &Signal<T, S, SR, A>) -> Self {
 		value.to_owned()
 	}
 }
@@ -294,9 +318,10 @@ impl<
 		T: 'a + ?Sized,
 		S: 'a + Sized + UnmanagedSignalCell<T, SR>,
 		SR: 'a + SignalsRuntimeRef,
-	> From<&Signal<T, S, SR>> for SignalRcDyn<'a, T, SR>
+		A: StaticAllocator,
+	> From<&Signal<T, S, SR, A>> for SignalRcDyn<'a, T, SR, A>
 {
-	fn from(value: &Signal<T, S, SR>) -> Self {
+	fn from(value: &Signal<T, S, SR, A>) -> Self {
 		value.to_dyn()
 	}
 }
@@ -306,26 +331,27 @@ impl<
 		T: 'a + ?Sized,
 		S: 'a + Sized + UnmanagedSignalCell<T, SR>,
 		SR: 'a + SignalsRuntimeRef,
-	> From<&Signal<T, S, SR>> for SignalRcDynCell<'a, T, SR>
+		A: StaticAllocator,
+	> From<&Signal<T, S, SR, A>> for SignalRcDynCell<'a, T, SR, A>
 {
-	fn from(value: &Signal<T, S, SR>) -> Self {
+	fn from(value: &Signal<T, S, SR, A>) -> Self {
 		value.to_dyn_cell()
 	}
 }
 
 /// Since 0.1.2.
-impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef> From<&SignalDynCell<'a, T, SR>>
-	for SignalRcDyn<'a, T, SR>
+impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef, A: StaticAllocator>
+	From<&SignalDynCell<'a, T, SR, A>> for SignalRcDyn<'a, T, SR, A>
 {
-	fn from(value: &SignalDynCell<'a, T, SR>) -> Self {
+	fn from(value: &SignalDynCell<'a, T, SR, A>) -> Self {
 		value.to_read_only()
 	}
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> From<&Signal<T, S, SR>>
-	for SignalWeak<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator>
+	From<&Signal<T, S, SR, A>> for SignalWeak<T, S, SR, A>
 {
-	fn from(value: &Signal<T, S, SR>) -> Self {
+	fn from(value: &Signal<T, S, SR, A>) -> Self {
 		value.downgrade()
 	}
 }
@@ -335,9 +361,10 @@ impl<
 		T: 'a + ?Sized,
 		S: 'a + Sized + UnmanagedSignalCell<T, SR>,
 		SR: 'a + SignalsRuntimeRef,
-	> From<&Signal<T, S, SR>> for SignalWeakDyn<'a, T, SR>
+		A: StaticAllocator,
+	> From<&Signal<T, S, SR, A>> for SignalWeakDyn<'a, T, SR, A>
 {
-	fn from(value: &Signal<T, S, SR>) -> Self {
+	fn from(value: &Signal<T, S, SR, A>) -> Self {
 		value.downgrade().into_dyn()
 	}
 }
@@ -347,28 +374,29 @@ impl<
 		T: 'a + ?Sized,
 		S: 'a + Sized + UnmanagedSignalCell<T, SR>,
 		SR: 'a + SignalsRuntimeRef,
-	> From<&Signal<T, S, SR>> for SignalWeakDynCell<'a, T, SR>
+		A: StaticAllocator,
+	> From<&Signal<T, S, SR, A>> for SignalWeakDynCell<'a, T, SR, A>
 {
-	fn from(value: &Signal<T, S, SR>) -> Self {
+	fn from(value: &Signal<T, S, SR, A>) -> Self {
 		value.downgrade().into_dyn_cell()
 	}
 }
 
 /// Since 0.1.2.
-impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef> From<&SignalDynCell<'a, T, SR>>
-	for SignalWeakDyn<'a, T, SR>
+impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef, A: StaticAllocator>
+	From<&SignalDynCell<'a, T, SR, A>> for SignalWeakDyn<'a, T, SR, A>
 {
-	fn from(value: &SignalDynCell<'a, T, SR>) -> Self {
+	fn from(value: &SignalDynCell<'a, T, SR, A>) -> Self {
 		value.downgrade().into_read_only()
 	}
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef>
-	TryFrom<SignalWeak<T, S, SR>> for SignalRc<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator>
+	TryFrom<SignalWeak<T, S, SR, A>> for SignalRc<T, S, SR, A>
 {
-	type Error = SignalWeak<T, S, SR>;
+	type Error = SignalWeak<T, S, SR, A>;
 
-	fn try_from(value: SignalWeak<T, S, SR>) -> Result<Self, Self::Error> {
+	fn try_from(value: SignalWeak<T, S, SR, A>) -> Result<Self, Self::Error> {
 		match value.upgrade() {
 			Some(strong) => Ok(strong),
 			None => Err(value),
@@ -381,11 +409,12 @@ impl<
 		T: 'a + ?Sized,
 		S: 'a + Sized + UnmanagedSignalCell<T, SR>,
 		SR: 'a + SignalsRuntimeRef,
-	> TryFrom<SignalWeak<T, S, SR>> for SignalRcDyn<'a, T, SR>
+		A: StaticAllocator,
+	> TryFrom<SignalWeak<T, S, SR, A>> for SignalRcDyn<'a, T, SR, A>
 {
-	type Error = SignalWeak<T, S, SR>;
+	type Error = SignalWeak<T, S, SR, A>;
 
-	fn try_from(value: SignalWeak<T, S, SR>) -> Result<Self, Self::Error> {
+	fn try_from(value: SignalWeak<T, S, SR, A>) -> Result<Self, Self::Error> {
 		match value.upgrade() {
 			Some(strong) => Ok(strong.into_dyn()),
 			None => Err(value),
@@ -398,11 +427,12 @@ impl<
 		T: 'a + ?Sized,
 		S: 'a + Sized + UnmanagedSignalCell<T, SR>,
 		SR: 'a + SignalsRuntimeRef,
-	> TryFrom<SignalWeak<T, S, SR>> for SignalRcDynCell<'a, T, SR>
+		A: StaticAllocator,
+	> TryFrom<SignalWeak<T, S, SR, A>> for SignalRcDynCell<'a, T, SR, A>
 {
-	type Error = SignalWeak<T, S, SR>;
+	type Error = SignalWeak<T, S, SR, A>;
 
-	fn try_from(value: SignalWeak<T, S, SR>) -> Result<Self, Self::Error> {
+	fn try_from(value: SignalWeak<T, S, SR, A>) -> Result<Self, Self::Error> {
 		match value.upgrade() {
 			Some(strong) => Ok(strong.into_dyn_cell()),
 			None => Err(value),
@@ -411,12 +441,12 @@ impl<
 }
 
 /// Since 0.1.2.
-impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef> TryFrom<SignalWeakDynCell<'a, T, SR>>
-	for SignalRcDyn<'a, T, SR>
+impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef, A: StaticAllocator>
+	TryFrom<SignalWeakDynCell<'a, T, SR, A>> for SignalRcDyn<'a, T, SR, A>
 {
-	type Error = SignalWeakDynCell<'a, T, SR>;
+	type Error = SignalWeakDynCell<'a, T, SR, A>;
 
-	fn try_from(value: SignalWeakDynCell<'a, T, SR>) -> Result<Self, Self::Error> {
+	fn try_from(value: SignalWeakDynCell<'a, T, SR, A>) -> Result<Self, Self::Error> {
 		match value.upgrade() {
 			Some(strong) => Ok(strong.into_read_only()),
 			None => Err(value),

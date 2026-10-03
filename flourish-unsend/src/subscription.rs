@@ -1,10 +1,12 @@
 use std::{
+	alloc::{Allocator, Global},
 	borrow::Borrow,
 	fmt::{self, Debug, Formatter},
 	future::Future,
 	mem::{ManuallyDrop, MaybeUninit},
 	ops::Deref,
 	pin::Pin,
+	ptr,
 };
 
 use futures_channel::oneshot;
@@ -21,38 +23,45 @@ use crate::{
 };
 
 /// [`Subscription`] after type-erasure.
-pub type SubscriptionDyn<'a, T, SR> = Subscription<T, dyn 'a + UnmanagedSignal<T, SR>, SR>;
+pub type SubscriptionDyn<'a, T, SR, A = Global> =
+	Subscription<T, dyn 'a + UnmanagedSignal<T, SR>, SR, A>;
 
 /// [`Subscription`] after cell-type-erasure.
-pub type SubscriptionDynCell<'a, T, SR> = Subscription<T, dyn 'a + UnmanagedSignalCell<T, SR>, SR>;
+pub type SubscriptionDynCell<'a, T, SR, A = Global> =
+	Subscription<T, dyn 'a + UnmanagedSignalCell<T, SR>, SR, A>;
 
 /// Intrinsically-subscribing version of [`SignalRc`].\
 /// Can be directly constructed but also converted to and from that type.
 #[must_use = "Subscriptions are undone when dropped."]
-pub struct Subscription<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> {
-	pub(crate) subscribed: ManuallyDrop<Strong<T, S, SR>>,
+pub struct Subscription<
+	T: ?Sized,
+	S: ?Sized + UnmanagedSignal<T, SR>,
+	SR: SignalsRuntimeRef,
+	A: StaticAllocator = Global,
+> {
+	pub(crate) subscribed: ManuallyDrop<Strong<T, S, SR, A>>,
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Deref
-	for Subscription<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator> Deref
+	for Subscription<T, S, SR, A>
 {
-	type Target = Signal<T, S, SR>;
+	type Target = Signal<T, S, SR, A>;
 
 	fn deref(&self) -> &Self::Target {
 		&self.subscribed
 	}
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Borrow<Signal<T, S, SR>>
-	for Subscription<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator>
+	Borrow<Signal<T, S, SR, A>> for Subscription<T, S, SR, A>
 {
-	fn borrow(&self) -> &Signal<T, S, SR> {
+	fn borrow(&self) -> &Signal<T, S, SR, A> {
 		self.subscribed.borrow()
 	}
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Debug
-	for Subscription<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator> Debug
+	for Subscription<T, S, SR, A>
 where
 	T: Debug,
 {
@@ -65,8 +74,8 @@ where
 	}
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Drop
-	for Subscription<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator> Drop
+	for Subscription<T, S, SR, A>
 {
 	fn drop(&mut self) {
 		//FIXME: This has the right semantics of skipping `.unsubscribe()` when exclusive,
@@ -84,8 +93,8 @@ impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Drop
 	}
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Clone
-	for Subscription<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator> Clone
+	for Subscription<T, S, SR, A>
 {
 	fn clone(&self) -> Self {
 		self.subscribed.managed().subscribe();
@@ -103,8 +112,22 @@ impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Subsc
 	where
 		S: Sized,
 	{
+		Self::new_in(unmanaged, Global)
+	}
+}
+
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator>
+	Subscription<T, S, SR, A>
+{
+	/// Constructs a new [`Subscription`] from the given [`UnmanagedSignal`].
+	///
+	/// Subscribes to it intrinsically in the process.
+	pub fn new_in(unmanaged: S, alloc: A) -> Self
+	where
+		S: Sized,
+	{
 		unmanaged.clone_runtime_ref().run_detached(|| {
-			let strong = Strong::pin(unmanaged);
+			let strong = Strong::pin_in(unmanaged, alloc);
 			strong.managed().subscribe();
 			// Important: Wrap only after subscribing succeeds!
 			//            If there's a panic, we still want to release the `Strong` but without calling `.unsubscribe()`.
@@ -119,7 +142,7 @@ impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Subsc
 	///
 	/// The underlying [`Signal`] may remain subscribed-to due to other subscriptions.
 	#[must_use = "Use `drop(self)` instead of converting first. Dropping directly can skip signal refreshes caused by `Propagation::FlushOut`."]
-	pub fn unsubscribe(self) -> SignalRc<T, S, SR> {
+	pub fn unsubscribe(self) -> SignalRc<T, S, SR, A> {
 		//FIXME: This could avoid refcounting up and down and at least some of the associated memory barriers.
 		SignalRc {
 			strong: (*self.subscribed).clone(),
@@ -127,10 +150,12 @@ impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Subsc
 	} // Implicit drop(self) unsubscribes.
 }
 
-impl<T: ?Sized, S: Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Subscription<T, S, SR> {
+impl<T: ?Sized, S: Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator>
+	Subscription<T, S, SR, A>
+{
 	/// Erases the (generally opaque) type parameter `S`, allowing the [`Subscription`] to
 	/// be stored easily.
-	pub fn into_dyn<'a>(self) -> SubscriptionDyn<'a, T, SR>
+	pub fn into_dyn<'a>(self) -> SubscriptionDyn<'a, T, SR, A>
 	where
 		T: 'a,
 		S: 'a,
@@ -146,7 +171,7 @@ impl<T: ?Sized, S: Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Subscr
 
 	/// Erases the (generally opaque) type parameter `S`, allowing the
 	/// cell-[`Subscription`] to be stored easily.
-	pub fn into_dyn_cell<'a>(self) -> SubscriptionDynCell<'a, T, SR>
+	pub fn into_dyn_cell<'a>(self) -> SubscriptionDynCell<'a, T, SR, A>
 	where
 		T: 'a,
 		S: 'a + UnmanagedSignalCell<T, SR>,
@@ -161,11 +186,11 @@ impl<T: ?Sized, S: Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Subscr
 	}
 }
 
-impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef>
-	Subscription<T, S, SR>
+impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator>
+	Subscription<T, S, SR, A>
 {
 	/// Obscures the cell API, allowing only reads and subscriptions.
-	pub fn into_read_only<'a>(self) -> Subscription<T, impl 'a + UnmanagedSignal<T, SR>, SR>
+	pub fn into_read_only<'a>(self) -> Subscription<T, impl 'a + UnmanagedSignal<T, SR>, SR, A>
 	where
 		S: 'a,
 	{
@@ -180,11 +205,13 @@ impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef>
 	}
 }
 
-impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef> SubscriptionDynCell<'a, T, SR> {
+impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef, A: StaticAllocator>
+	SubscriptionDynCell<'a, T, SR, A>
+{
 	/// Obscures the cell API, allowing only reads and subscriptions.
 	///
 	/// Since 0.1.2.
-	pub fn into_read_only(self) -> SubscriptionDyn<'a, T, SR> {
+	pub fn into_read_only(self) -> SubscriptionDyn<'a, T, SR, A> {
 		unsafe {
 			//SAFETY: Prevents dropping of the original `Weak`,
 			//        so that the net count doesn't change.
@@ -711,13 +738,551 @@ impl<T: ?Sized, SR: SignalsRuntimeRef> Subscription<T, Opaque, SR> {
 	}
 }
 
+/// Secondary constructors.
+///
+/// # Omissions
+///
+/// The "uncached" and "distinct" versions of [`computed`](`computed()`) are
+/// intentionally not wrapped here, as their behaviour may be unexpected at first glance.
+///
+/// You can still easily construct them as [`SignalRc`] and subscribe afterwards:
+///
+/// ```
+/// # {
+/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+/// use flourish_unsend::LocalSignalsRuntime;
+///
+/// type Signal<T, S, A> = flourish_unsend::Signal<T, S, LocalSignalsRuntime, A>;
+///
+/// // The closure runs once on subscription, but not to refresh `sub`!
+/// // It re-runs with each access of its value through `SourcePin`, instead.
+/// let sub_uncached = Signal::computed_uncached_in(|| (), Global).into_subscription();
+///
+/// // The closure re-runs on each refresh, even if the inputs are equal!
+/// // However, dependent signals are only invalidated if the result changed.
+/// let sub_distinct = Signal::distinct_in(|| (), Global).into_subscription();
+/// # }
+/// ```
+impl<T: ?Sized, SR: SignalsRuntimeRef, A: StaticAllocator> Subscription<T, Opaque, SR, A> {
+	/// A simple cached computation.
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use flourish_unsend::LocalSignalsRuntime;
+	/// # type Signal<T, S, A> = flourish_unsend::Signal<T, S, LocalSignalsRuntime, A>;
+	/// # type Subscription<T, S, A> = flourish_unsend::Subscription<T, S, LocalSignalsRuntime, A>;
+	/// # let input = Signal::cell_in(1, Global);
+	/// Subscription::computed_in(|| input.get() + 1, Global);
+	/// # }
+	/// ```
+	///
+	/// Wraps [`computed`](`computed()`).
+	pub fn computed_in<'a>(
+		fn_pin: impl 'a + FnMut() -> T,
+		alloc: A,
+	) -> Subscription<T, impl 'a + Sized + UnmanagedSignal<T, SR>, SR, A>
+	where
+		T: 'a + Sized,
+		SR: 'a + Default,
+	{
+		Subscription::new_in(computed(fn_pin, SR::default()), alloc)
+	}
+
+	/// A simple cached computation.
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use flourish_unsend::{LocalSignalsRuntime, Signal, Subscription};
+	/// # let input = Signal::cell_with_runtime_in(1, LocalSignalsRuntime, Global);
+	/// Subscription::computed_with_runtime_in(|| input.get() + 1, input.clone_runtime_ref(), Global);
+	/// # }
+	/// ```
+	///
+	/// Wraps [`computed`](`computed()`).
+	pub fn computed_with_runtime_in<'a>(
+		fn_pin: impl 'a + FnMut() -> T,
+		runtime: SR,
+		alloc: A,
+	) -> Subscription<T, impl 'a + Sized + UnmanagedSignal<T, SR>, SR, A>
+	where
+		T: 'a + Sized,
+		SR: 'a,
+	{
+		Subscription::new_in(computed(fn_pin, runtime), alloc)
+	}
+
+	/// The closure mutates the value and returns a [`Propagation`].
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use flourish_unsend::{LocalSignalsRuntime, Propagation};
+	/// # type Signal<T, S, A> = flourish_unsend::Signal<T, S, LocalSignalsRuntime, A>;
+	/// # type Subscription<T, S, A> = flourish_unsend::Subscription<T, S, LocalSignalsRuntime, A>;
+	/// # #[derive(Default, Clone)] struct Container;
+	/// # impl Container { fn sort(&mut self) {} }
+	/// # let input = Signal::cell_in(Container, Global);
+	/// Subscription::folded_in(Container::default(), move |value| {
+	/// 	value.clone_from(&input.read());
+	/// 	value.sort();
+	/// 	Propagation::Propagate
+	/// }, Global);
+	/// # }
+	/// ```
+	///
+	/// Wraps [`folded`](`folded()`).
+	pub fn folded_in<'a>(
+		init: T,
+		fold_fn_pin: impl 'a + FnMut(&mut T) -> Propagation,
+		alloc: A,
+	) -> Subscription<T, impl 'a + Sized + UnmanagedSignal<T, SR>, SR, A>
+	where
+		T: 'a + Sized,
+		SR: 'a + Default,
+	{
+		Subscription::new_in(folded(init, fold_fn_pin, SR::default()), alloc)
+	}
+
+	/// The closure mutates the value and returns a [`Propagation`].
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use flourish_unsend::{LocalSignalsRuntime, Propagation, Signal, Subscription};
+	/// # #[derive(Default, Clone)] struct Container;
+	/// # impl Container { fn sort(&mut self) {} }
+	/// # let input = Signal::cell_with_runtime_in(Container, LocalSignalsRuntime, Global);
+	/// Subscription::folded_with_runtime_in(Container::default(), |value| {
+	/// 	value.clone_from(&input.read());
+	/// 	value.sort();
+	/// 	Propagation::Propagate
+	/// }, input.clone_runtime_ref(), Global);
+	/// # }
+	/// ```
+	///
+	/// Wraps [`folded`](`folded()`).
+	pub fn folded_with_runtime_in<'a>(
+		init: T,
+		fold_fn_pin: impl 'a + FnMut(&mut T) -> Propagation,
+		runtime: SR,
+		alloc: A,
+	) -> Subscription<T, impl 'a + Sized + UnmanagedSignal<T, SR>, SR, A>
+	where
+		T: 'a + Sized,
+		SR: 'a,
+	{
+		Subscription::new_in(folded(init, fold_fn_pin, runtime), alloc)
+	}
+
+	/// `select_fn_pin` computes each value.
+	/// `reduce_fn_pin` updates the current value with the next and returns a [`Propagation`].
+	/// Dependencies are detected across both closures.
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use flourish_unsend::{LocalSignalsRuntime, Propagation};
+	/// # type Signal<T, S, A> = flourish_unsend::Signal<T, S, LocalSignalsRuntime, A>;
+	/// type Subscription<T, S, A> = flourish_unsend::Subscription<T, S, LocalSignalsRuntime, A>;
+	///
+	/// # let input = Signal::cell_in(1, Global);
+	/// let lowest_settled = Subscription::reduced_in(
+	/// 	|| input.get(),
+	/// 	|value, next| if next < *value {
+	/// 		*value = next;
+	/// 		Propagation::Propagate
+	/// 	} else {
+	/// 		Propagation::Halt
+	/// 	},
+	/// 	Global,
+	/// );
+	/// # }
+	/// ```
+	///
+	/// Wraps [`reduced`](`reduced()`).
+	pub fn reduced_in<'a>(
+		select_fn_pin: impl 'a + FnMut() -> T,
+		reduce_fn_pin: impl 'a + FnMut(&mut T, T) -> Propagation,
+		alloc: A,
+	) -> Subscription<T, impl 'a + Sized + UnmanagedSignal<T, SR>, SR, A>
+	where
+		T: 'a + Sized,
+		SR: 'a + Default,
+	{
+		Subscription::new_in(reduced(select_fn_pin, reduce_fn_pin, SR::default()), alloc)
+	}
+
+	/// `select_fn_pin` computes each value.
+	/// `reduce_fn_pin` updates the current value with the next and returns a [`Propagation`].
+	/// Dependencies are detected across both closures.
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use flourish_unsend::{LocalSignalsRuntime, Propagation, Signal, Subscription};
+	/// # let input = Signal::cell_with_runtime_in(1, LocalSignalsRuntime, Global);
+	/// let lowest_settled = Subscription::reduced_with_runtime_in(
+	/// 	|| input.get(),
+	/// 	|value, next| if next < *value {
+	/// 		*value = next;
+	/// 		Propagation::Propagate
+	/// 	} else {
+	/// 		Propagation::Halt
+	/// 	},
+	/// 	LocalSignalsRuntime,
+	/// 	Global,
+	/// );
+	/// # }
+	/// ```
+	///
+	/// Wraps [`reduced`](`reduced()`).
+	pub fn reduced_with_runtime_in<'a>(
+		select_fn_pin: impl 'a + FnMut() -> T,
+		reduce_fn_pin: impl 'a + FnMut(&mut T, T) -> Propagation,
+		runtime: SR,
+		alloc: A,
+	) -> Subscription<T, impl 'a + Sized + UnmanagedSignal<T, SR>, SR, A>
+	where
+		T: 'a + Sized,
+		SR: 'a,
+	{
+		Subscription::new_in(reduced(select_fn_pin, reduce_fn_pin, runtime), alloc)
+	}
+
+	/// When awaited, subscribes to the given expressions but only returns [`Poll::Ready`](`core::task::Poll::Ready`)
+	/// once `predicate_fn_pin` returns `true`.
+	///
+	/// Note that dependencies of `predicate_fn_pin` are tracked separately and
+	/// do not cause `select_fn_pin` to re-run.
+	///
+	/// How to erase the closure types:
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use std::{future::Future, pin::{pin, Pin}};
+	/// # use flourish_unsend::LocalSignalsRuntime;
+	/// # type Signal<T, S, A> = flourish_unsend::Signal<T, S, LocalSignalsRuntime, A>;
+	/// type Subscription<T, S, A> = flourish_unsend::Subscription<T, S, LocalSignalsRuntime, A>;
+	/// type SubscriptionDyn<'a, T, A> = flourish_unsend::SubscriptionDyn<'a, T, LocalSignalsRuntime, A>;
+	///
+	/// # #[derive(Default, Clone, Copy)] struct Value;
+	/// # let input = Signal::cell_in(Value, Global);
+	/// let f: Pin<&dyn Future<Output = SubscriptionDyn<_, _>>> = pin!(async {
+	/// 	Subscription::skipped_while_in(|| input.get(), |_| true, Global).await.into_dyn()
+	/// });
+	/// # }
+	/// ```
+	///
+	/// It's fine to [`unsubscribe`](`Subscription::unsubscribe`):
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use std::{future::Future, pin::{pin, Pin}};
+	/// # use flourish_unsend::LocalSignalsRuntime;
+	/// # type Signal<T, S, A> = flourish_unsend::Signal<T, S, LocalSignalsRuntime, A>;
+	/// type Subscription<T, S, A> = flourish_unsend::Subscription<T, S, LocalSignalsRuntime, A>;
+	/// type SignalRcDyn<'a, T, A> = flourish_unsend::SignalRcDyn<'a, T, LocalSignalsRuntime, A>;
+	///
+	/// # #[derive(Default, Clone, Copy)] struct Value;
+	/// # let input = Signal::cell_in(Value, Global);
+	/// let f: Pin<&dyn Future<Output = SignalRcDyn<_, _>>> = pin!(async {
+	/// 	Subscription::skipped_while_in(|| input.get(), |_| true, Global).await.unsubscribe().into_dyn()
+	/// });
+	/// # }
+	/// ```
+	pub fn skipped_while_in<'f, 'a: 'f>(
+		select_fn_pin: impl 'a + FnMut() -> T,
+		predicate_fn_pin: impl 'f + FnMut(&T) -> bool,
+		alloc: A,
+	) -> impl 'f + Future<Output = Subscription<T, impl 'a + UnmanagedSignal<T, SR>, SR, A>>
+	where
+		T: 'a + Sized,
+		SR: 'a + Default,
+		A: 'a,
+	{
+		Self::skipped_while_with_runtime_in(select_fn_pin, predicate_fn_pin, SR::default(), alloc)
+	}
+
+	/// When awaited, subscribes to the given expressions but only returns [`Poll::Ready`](`core::task::Poll::Ready`)
+	/// once `predicate_fn_pin` returns `true`.
+	///
+	/// Note that dependencies of `predicate_fn_pin` are tracked separately and
+	/// do not cause `select_fn_pin` to re-run.
+	///
+	/// How to erase the closure types:
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use std::{future::Future, pin::{pin, Pin}};
+	/// # use flourish_unsend::{LocalSignalsRuntime, Subscription, SubscriptionDyn};
+	/// # type Signal<T, S, A> = flourish_unsend::Signal<T, S, LocalSignalsRuntime, A>;
+	/// # #[derive(Default, Clone, Copy)] struct Value;
+	/// # let input = Signal::cell_in(Value, Global);
+	/// let f: Pin<&dyn Future<Output = SubscriptionDyn<_, _, _>>> = pin!(async {
+	/// 	Subscription::skipped_while_with_runtime_in(|| input.get(), |_| true, LocalSignalsRuntime, Global)
+	/// 		.await.into_dyn()
+	/// });
+	/// # }
+	/// ```
+	///
+	/// It's fine to [`unsubscribe`](`Subscription::unsubscribe`):
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use std::{future::Future, pin::{pin, Pin}};
+	/// # use flourish_unsend::{LocalSignalsRuntime, Subscription, SignalRcDyn};
+	/// # type Signal<T, S, A> = flourish_unsend::Signal<T, S, LocalSignalsRuntime, A>;
+	/// # #[derive(Default, Clone, Copy)] struct Value;
+	/// # let input = Signal::cell_in(Value, Global);
+	/// let f: Pin<&dyn Future<Output = SignalRcDyn<_, _, _>>> = pin!(async {
+	/// 	Subscription::skipped_while_with_runtime_in(|| input.get(), |_| true, LocalSignalsRuntime, Global)
+	/// 		.await.unsubscribe().into_dyn()
+	/// });
+	/// # }
+	/// ```
+	pub async fn skipped_while_with_runtime_in<'f, 'a: 'f>(
+		select_fn_pin: impl 'a + FnMut() -> T,
+		mut predicate_fn_pin: impl 'f + FnMut(&T) -> bool,
+		runtime: SR,
+		alloc: A,
+	) -> Subscription<T, impl 'a + UnmanagedSignal<T, SR>, SR, A>
+	where
+		T: 'a + Sized,
+		SR: 'a,
+	{
+		let sub = Subscription::computed_with_runtime_in(select_fn_pin, runtime.clone(), alloc);
+		{
+			let (notify_ready, ready) = oneshot::channel();
+			let mut notify = Some(notify_ready);
+			signals_helper! {
+				let effect = effect_with_runtime!({
+					let sub = &sub;
+					move || {
+						if !predicate_fn_pin(&**sub.read_dyn()) {
+							notify.take().expect("Reached only once.").send(()).expect("Iff cancelled, then together.");
+						}
+					}
+				}, drop, runtime);
+			}
+			ready.await.expect("Iff cancelled, then together.");
+		}
+		sub
+	}
+
+	/// When awaited, subscribes to its inputs (from both closures) and resolves to a
+	/// [`Subscription`] that settles only to values for which `predicate_fn_pin` returns `true`.
+	///
+	/// Dependencies are tracked together for both closures.
+	///
+	/// How to erase the closure types:
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use std::{future::Future, pin::{pin, Pin}};
+	/// # use flourish_unsend::LocalSignalsRuntime;
+	/// # type Signal<T, S, A> = flourish_unsend::Signal<T, S, LocalSignalsRuntime, A>;
+	/// type Subscription<T, S, A> = flourish_unsend::Subscription<T, S, LocalSignalsRuntime, A>;
+	/// type SubscriptionDyn<'a, T, A> = flourish_unsend::SubscriptionDyn<'a, T, LocalSignalsRuntime, A>;
+	///
+	/// # #[derive(Default, Clone, Copy)] struct Value;
+	/// # let input = Signal::cell(Value);
+	/// let f: Pin<&dyn Future<Output = SubscriptionDyn<_, _>>> = pin!(async {
+	/// 	Subscription::filtered_in(|| input.get(), |_| false, Global).await.into_dyn()
+	/// });
+	/// # }
+	/// ```
+	///
+	/// Note that the constructed [`Signal`] will generally not observe inputs while [`unsubscribe`](`Subscription::unsubscribe`)d!
+	pub fn filtered_in<'a>(
+		fn_pin: impl 'a + FnMut() -> T,
+		predicate_fn_pin: impl 'a + FnMut(&T) -> bool,
+		alloc: A,
+	) -> impl 'a + Future<Output = Subscription<T, impl 'a + UnmanagedSignal<T, SR>, SR, A>>
+	where
+		T: 'a + Copy,
+		SR: 'a + Default,
+		A: 'a,
+	{
+		Self::filtered_with_runtime_in(fn_pin, predicate_fn_pin, SR::default(), alloc)
+	}
+
+	/// When awaited, subscribes to its inputs (from both closures) and resolves to a
+	/// [`Subscription`] that settles only to values for which `predicate_fn_pin` returns `true`.
+	///
+	/// Dependencies are tracked together for both closures.
+	///
+	/// How to erase the closure types:
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use std::{future::Future, pin::{pin, Pin}};
+	/// # use flourish_unsend::{LocalSignalsRuntime, Subscription, SubscriptionDyn};
+	/// # type Signal<T, S, A> = flourish_unsend::Signal<T, S, LocalSignalsRuntime, A>;
+	/// # #[derive(Default, Clone, Copy)] struct Value;
+	/// # let input = Signal::cell_in(Value, Global);
+	/// let f: Pin<&dyn Future<Output = SubscriptionDyn<_, _, _>>> = pin!(async {
+	/// 	Subscription::filtered_with_runtime_in(|| input.get(), |_| false, LocalSignalsRuntime, Global)
+	/// 		.await.into_dyn()
+	/// });
+	/// # }
+	/// ```
+	///
+	/// Note that the constructed [`Signal`] will generally not observe inputs while [`unsubscribe`](`Subscription::unsubscribe`)d!
+	pub async fn filtered_with_runtime_in<'a>(
+		mut fn_pin: impl 'a + FnMut() -> T,
+		mut predicate_fn_pin: impl 'a + FnMut(&T) -> bool,
+		runtime: SR,
+		alloc: A,
+	) -> Subscription<T, impl 'a + UnmanagedSignal<T, SR>, SR, A>
+	where
+		T: 'a + Copy,
+		SR: 'a,
+		A: 'a,
+	{
+		let (notify_initialized, initialized) = oneshot::channel();
+		let mut notify_initialized = Some(notify_initialized);
+		let sub = Subscription::folded_with_runtime_in(
+			MaybeUninit::uninit(),
+			{
+				move |value| {
+					let next = fn_pin();
+					if predicate_fn_pin(&next) {
+						match notify_initialized.take() {
+							None => {
+								*unsafe { value.assume_init_mut() } = next;
+							}
+							Some(notify_initialized) => {
+								value.write(next);
+								notify_initialized
+									.send(())
+									.expect("Iff cancelled, then together.");
+							}
+						}
+						Propagation::Propagate
+					} else {
+						Propagation::Halt
+					}
+				}
+			},
+			runtime,
+			alloc,
+		);
+		initialized.await.expect("Iff cancelled, then together.");
+
+		unsafe { assume_init_subscription(sub) }
+	}
+
+	/// When awaited, subscribes to its inputs and resolves to a [`Subscription`] that
+	/// settles only to payloads of [`Some`] variants returned by `fn_pin`.
+	///
+	/// How to erase the closure type:
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use std::{future::Future, pin::{pin, Pin}};
+	/// # use flourish_unsend::LocalSignalsRuntime;
+	/// type Subscription<T, S, A> = flourish_unsend::Subscription<T, S, LocalSignalsRuntime, A>;
+	/// type SubscriptionDyn<'a, T, A> = flourish_unsend::SubscriptionDyn<'a, T, LocalSignalsRuntime, A>;
+	///
+	/// # #[derive(Clone, Copy)] struct Value;
+	/// let f: Pin<&dyn Future<Output = SubscriptionDyn<Value, _>>> = pin!(async {
+	/// 	Subscription::filter_mapped_in(|| None, Global).await.into_dyn()
+	/// });
+	/// # }
+	/// ```
+	///
+	/// Note that the constructed [`Signal`] will generally not observe inputs while [`unsubscribe`](`Subscription::unsubscribe`)d!
+	pub fn filter_mapped_in<'a>(
+		fn_pin: impl 'a + FnMut() -> Option<T>,
+		alloc: A,
+	) -> impl 'a + Future<Output = Subscription<T, impl 'a + UnmanagedSignal<T, SR>, SR, A>>
+	where
+		T: 'a + Copy,
+		SR: 'a + Default,
+		A: 'a,
+	{
+		Self::filter_mapped_with_runtime_in(fn_pin, SR::default(), alloc)
+	}
+
+	/// When awaited, subscribes to its inputs and resolves to a [`Subscription`] that
+	/// settles only to payloads of [`Some`] variants returned by `fn_pin`.
+	///
+	/// How to erase the closure types:
+	///
+	/// ```
+	/// # {
+	/// # #![cfg(feature = "local_signals_runtime")] // flourish feature
+	/// # use std::{future::Future, pin::{pin, Pin}};
+	/// # use flourish_unsend::{LocalSignalsRuntime, Subscription, SubscriptionDyn};
+	/// # #[derive(Clone, Copy)] struct Value;
+	/// let f: Pin<&dyn Future<Output = SubscriptionDyn<Value, _, _>>> = pin!(async {
+	/// 	Subscription::filter_mapped_with_runtime_in(|| None, LocalSignalsRuntime, Global)
+	/// 		.await.into_dyn()
+	/// });
+	/// # }
+	/// ```
+	///
+	/// Note that the constructed [`Signal`] will generally not observe inputs while [`unsubscribe`](`Subscription::unsubscribe`)d!
+	pub async fn filter_mapped_with_runtime_in<'a>(
+		mut fn_pin: impl 'a + FnMut() -> Option<T>,
+		runtime: SR,
+		alloc: A,
+	) -> Subscription<T, impl 'a + UnmanagedSignal<T, SR>, SR, A>
+	where
+		T: 'a + Copy,
+		SR: 'a,
+		A: 'a,
+	{
+		let (notify_initialized, initialized) = oneshot::channel();
+		let mut notify_initialized = Some(notify_initialized);
+		let sub = Subscription::folded_with_runtime_in(
+			MaybeUninit::uninit(),
+			{
+				move |value| {
+					if let Some(next) = fn_pin() {
+						match notify_initialized.take() {
+							None => {
+								*unsafe { value.assume_init_mut() } = next;
+							}
+							Some(notify_initialized) => {
+								value.write(next);
+								notify_initialized
+									.send(())
+									.expect("Iff cancelled, then together.");
+							}
+						}
+						Propagation::Propagate
+					} else {
+						Propagation::Halt
+					}
+				}
+			},
+			runtime,
+			alloc,
+		);
+		initialized.await.expect("Iff cancelled, then together.");
+
+		unsafe { assume_init_subscription(sub) }
+	}
+}
+
 unsafe fn assume_init_subscription<
 	T: Copy,
 	S: UnmanagedSignal<MaybeUninit<T>, SR>,
 	SR: SignalsRuntimeRef,
+	A: StaticAllocator,
 >(
-	sub: Subscription<MaybeUninit<T>, S, SR>,
-) -> Subscription<T, impl UnmanagedSignal<T, SR>, SR> {
+	sub: Subscription<MaybeUninit<T>, S, SR, A>,
+) -> Subscription<T, impl UnmanagedSignal<T, SR>, SR, A> {
 	#[pin_project]
 	#[repr(transparent)]
 	struct AbiShim<T: ?Sized>(#[pin] T);
@@ -764,7 +1329,7 @@ unsafe fn assume_init_subscription<
 			unsafe {
 				//SAFETY: `MaybeUninit` is ABI-compatible with what it wraps.
 				Box::from_raw(
-					*std::ptr::from_ref::<*mut dyn Guard<MaybeUninit<T>>>(&Box::into_raw(
+					*ptr::from_ref::<*mut dyn Guard<MaybeUninit<T>>>(&Box::into_raw(
 						self.project_ref().0.read_dyn(),
 					))
 					.cast::<*mut dyn Guard<T>>(),
@@ -807,12 +1372,12 @@ unsafe fn assume_init_subscription<
 	unsafe {
 		//SAFETY: This may reinterpret a fat pointer, which skips over the `AbiShim` methods
 		//        entirely, but that's fine since everything is fully ABI-compatible.
-		(*std::ptr::from_ref::<*const ManuallyDrop<Subscription<MaybeUninit<T>, S, SR>>>(
-			&std::ptr::from_ref::<ManuallyDrop<Subscription<MaybeUninit<T>, S, SR>>>(
+		(*ptr::from_ref::<*const ManuallyDrop<Subscription<MaybeUninit<T>, S, SR, A>>>(
+			&ptr::from_ref::<ManuallyDrop<Subscription<MaybeUninit<T>, S, SR, A>>>(
 				&ManuallyDrop::new(sub),
 			),
 		)
-		.cast::<*const Subscription<T, AbiShim<S>, SR>>())
+		.cast::<*const Subscription<T, AbiShim<S>, SR, A>>())
 		.read()
 	}
 }

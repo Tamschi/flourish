@@ -1,4 +1,5 @@
 use std::{
+	alloc::{Allocator, Global},
 	borrow::Borrow,
 	fmt::{self, Debug, Formatter},
 	mem::ManuallyDrop,
@@ -14,37 +15,47 @@ use crate::{
 };
 
 /// [`SignalRc`] after type-erasure.
-pub type SignalRcDyn<'a, T, SR> = SignalRc<T, dyn 'a + UnmanagedSignal<T, SR>, SR>;
+pub type SignalRcDyn<'a, T, SR, A = Global> = SignalRc<T, dyn 'a + UnmanagedSignal<T, SR>, SR, A>;
 
 /// [`SignalRc`] after cell-type-erasure.
-pub type SignalRcDynCell<'a, T, SR> = SignalRc<T, dyn 'a + UnmanagedSignalCell<T, SR>, SR>;
+pub type SignalRcDynCell<'a, T, SR, A = Global> =
+	SignalRc<T, dyn 'a + UnmanagedSignalCell<T, SR>, SR, A>;
 
 /// [`SignalWeak`] after type-erasure and result of [`SignalDyn::downgrade`](`crate::SignalDyn::downgrade`).
-pub type SignalWeakDyn<'a, T, SR> = SignalWeak<T, dyn 'a + UnmanagedSignal<T, SR>, SR>;
+pub type SignalWeakDyn<'a, T, SR, A = Global> =
+	SignalWeak<T, dyn 'a + UnmanagedSignal<T, SR>, SR, A>;
 
 /// [`SignalWeak`] after cell-type-erasure and result of [`SignalDynCell::downgrade`](`crate::SignalDynCell::downgrade`).
-pub type SignalWeakDynCell<'a, T, SR> = SignalWeak<T, dyn 'a + UnmanagedSignalCell<T, SR>, SR>;
+pub type SignalWeakDynCell<'a, T, SR, A = Global> =
+	SignalWeak<T, dyn 'a + UnmanagedSignalCell<T, SR>, SR, A>;
 
 /// A weak reference to a [`Signal`].
 ///
 /// These weak references prevent deallocation, but otherwise do allow a managed [`Signal`]
 /// to be destroyed.
 #[repr(transparent)]
-pub struct SignalWeak<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> {
-	pub(crate) weak: Weak<T, S, SR>,
+pub struct SignalWeak<
+	T: ?Sized,
+	S: ?Sized + UnmanagedSignal<T, SR>,
+	SR: SignalsRuntimeRef,
+	A: StaticAllocator = Global,
+> {
+	pub(crate) weak: Weak<T, S, SR, A>,
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> SignalWeak<T, S, SR> {
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator>
+	SignalWeak<T, S, SR, A>
+{
 	/// Tries to obtain a [`SignalRc`] from this [`SignalWeak`].
 	#[must_use]
-	pub fn upgrade(&self) -> Option<SignalRc<T, S, SR>> {
+	pub fn upgrade(&self) -> Option<SignalRc<T, S, SR, A>> {
 		self.weak.upgrade().map(|strong| SignalRc { strong })
 	}
 
 	/// Erases the (generally opaque) type parameter `S`, allowing the weak signal handle
 	/// to be stored easily.
 	#[must_use]
-	pub fn into_dyn<'a>(self) -> SignalWeakDyn<'a, T, SR>
+	pub fn into_dyn<'a>(self) -> SignalWeakDyn<'a, T, SR, A>
 	where
 		S: 'a + Sized,
 	{
@@ -57,7 +68,7 @@ impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Signa
 	/// Erases the (generally opaque) type parameter `S`, allowing the weak signal cell
 	/// handle to be stored easily.
 	#[must_use]
-	pub fn into_dyn_cell<'a>(self) -> SignalWeakDynCell<'a, T, SR>
+	pub fn into_dyn_cell<'a>(self) -> SignalWeakDynCell<'a, T, SR, A>
 	where
 		S: 'a + Sized + UnmanagedSignalCell<T, SR>,
 	{
@@ -75,12 +86,17 @@ impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Signa
 /// Note that [`Signal`] implements [`ToOwned<Owned = SignalRc>`](`ToOwned`),
 /// so in cases where ownership is not always required, prefer [`&Signal`](`&`) as function parameter type!
 #[must_use = "Signals are generally inert unless subscribed to."]
-pub struct SignalRc<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> {
-	pub(super) strong: Strong<T, S, SR>,
+pub struct SignalRc<
+	T: ?Sized,
+	S: ?Sized + UnmanagedSignal<T, SR>,
+	SR: SignalsRuntimeRef,
+	A: StaticAllocator = Global,
+> {
+	pub(super) strong: Strong<T, S, SR, A>,
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Clone
-	for SignalRc<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator> Clone
+	for SignalRc<T, S, SR, A>
 {
 	fn clone(&self) -> Self {
 		Self {
@@ -89,8 +105,8 @@ impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Clone
 	}
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Clone
-	for SignalWeak<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator> Clone
+	for SignalWeak<T, S, SR, A>
 {
 	fn clone(&self) -> Self {
 		Self {
@@ -99,8 +115,8 @@ impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Clone
 	}
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Debug
-	for SignalRc<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator> Debug
+	for SignalRc<T, S, SR, A>
 where
 	T: Debug,
 {
@@ -113,20 +129,20 @@ where
 	}
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Deref
-	for SignalRc<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator> Deref
+	for SignalRc<T, S, SR, A>
 {
-	type Target = Signal<T, S, SR>;
+	type Target = Signal<T, S, SR, A>;
 
 	fn deref(&self) -> &Self::Target {
 		&self.strong
 	}
 }
 
-impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Borrow<Signal<T, S, SR>>
-	for SignalRc<T, S, SR>
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator>
+	Borrow<Signal<T, S, SR, A>> for SignalRc<T, S, SR, A>
 {
-	fn borrow(&self) -> &Signal<T, S, SR> {
+	fn borrow(&self) -> &Signal<T, S, SR, A> {
 		self.strong.borrow()
 	}
 }
@@ -139,14 +155,28 @@ impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Signa
 	where
 		S: Sized,
 	{
+		Self::new_in(unmanaged, Global)
+	}
+}
+
+impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator>
+	SignalRc<T, S, SR, A>
+{
+	/// Creates a new [`SignalRc`] from the provided [`UnmanagedSignal`].
+	///
+	/// For additional constructors, see [`Signal`].
+	pub fn new_in(unmanaged: S, alloc: A) -> Self
+	where
+		S: Sized,
+	{
 		SignalRc {
-			strong: Strong::pin(unmanaged),
+			strong: Strong::pin_in(unmanaged, alloc),
 		}
 	}
 
 	/// Erases the (generally opaque) type parameter `S`, allowing the signal handle to
 	/// be stored easily.
-	pub fn into_dyn<'a>(self) -> SignalRcDyn<'a, T, SR>
+	pub fn into_dyn<'a>(self) -> SignalRcDyn<'a, T, SR, A>
 	where
 		S: 'a + Sized,
 	{
@@ -158,7 +188,7 @@ impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Signa
 
 	/// Erases the (generally opaque) type parameter `S`, allowing the signal cell handle
 	/// to be stored easily.
-	pub fn into_dyn_cell<'a>(self) -> SignalRcDynCell<'a, T, SR>
+	pub fn into_dyn_cell<'a>(self) -> SignalRcDynCell<'a, T, SR, A>
 	where
 		S: 'a + Sized + UnmanagedSignalCell<T, SR>,
 	{
@@ -171,7 +201,7 @@ impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Signa
 	/// Subscribes to the managed [`Signal`], converting this [`SignalRc`] into a [`Subscription`].
 	///
 	/// Compared to [`Signal::to_subscription`], this avoids some memory barriers.
-	pub fn into_subscription(self) -> Subscription<T, S, SR> {
+	pub fn into_subscription(self) -> Subscription<T, S, SR, A> {
 		self.strong.managed().subscribe();
 		Subscription {
 			subscribed: ManuallyDrop::new(self.strong),
@@ -179,9 +209,11 @@ impl<T: ?Sized, S: ?Sized + UnmanagedSignal<T, SR>, SR: SignalsRuntimeRef> Signa
 	}
 }
 
-impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef> SignalRc<T, S, SR> {
+impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator>
+	SignalRc<T, S, SR, A>
+{
 	/// Obscures the cell API, allowing only reads and subscriptions.
-	pub fn into_read_only<'a>(self) -> SignalRc<T, impl 'a + UnmanagedSignal<T, SR>, SR>
+	pub fn into_read_only<'a>(self) -> SignalRc<T, impl 'a + UnmanagedSignal<T, SR>, SR, A>
 	where
 		S: 'a,
 	{
@@ -192,7 +224,7 @@ impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef> Si
 	/// Equivalent to a getter/setter splitter.
 	pub fn into_read_only_and_self<'a>(
 		self,
-	) -> (SignalRc<T, impl 'a + UnmanagedSignal<T, SR>, SR>, Self)
+	) -> (SignalRc<T, impl 'a + UnmanagedSignal<T, SR>, SR, A>, Self)
 	where
 		S: 'a,
 	{
@@ -203,7 +235,7 @@ impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef> Si
 	/// but additionally type-erases the type parameter `S` for easy storage.
 	pub fn into_dyn_read_only_and_self<'a>(
 		self,
-	) -> (SignalRcDyn<'a, T, SR>, SignalRcDynCell<'a, T, SR>)
+	) -> (SignalRcDyn<'a, T, SR, A>, SignalRcDynCell<'a, T, SR, A>)
 	where
 		S: 'a,
 	{
@@ -211,11 +243,11 @@ impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef> Si
 	}
 }
 
-impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef> SignalRcDynCell<'a, T, SR> {
+impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef, A: StaticAllocator> SignalRcDynCell<'a, T, SR, A> {
 	/// Obscures the cell API, allowing only reads and subscriptions.
 	///
 	/// Since 0.1.2.
-	pub fn into_read_only(self) -> SignalRcDyn<'a, T, SR> {
+	pub fn into_read_only(self) -> SignalRcDyn<'a, T, SR, A> {
 		//FIXME: This is *probably* inefficient.
 		self.as_read_only().to_owned()
 	}
@@ -223,15 +255,17 @@ impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef> SignalRcDynCell<'a, T, SR> 
 	/// Equivalent to a getter/setter splitter.
 	///
 	/// Since 0.1.2.
-	pub fn into_read_only_and_self(self) -> (SignalRcDyn<'a, T, SR>, Self) {
+	pub fn into_read_only_and_self(self) -> (SignalRcDyn<'a, T, SR, A>, Self) {
 		(self.clone().into_read_only(), self)
 	}
 }
 
-impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef> SignalWeak<T, S, SR> {
+impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef, A: StaticAllocator>
+	SignalWeak<T, S, SR, A>
+{
 	/// Obscures the cell API, allowing only reads and subscriptions.
 	#[must_use]
-	pub fn into_read_only<'a>(self) -> SignalWeak<T, impl 'a + UnmanagedSignal<T, SR>, SR>
+	pub fn into_read_only<'a>(self) -> SignalWeak<T, impl 'a + UnmanagedSignal<T, SR>, SR, A>
 	where
 		S: 'a,
 	{
@@ -249,7 +283,7 @@ impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef> Si
 	#[must_use]
 	pub fn into_read_only_and_self<'a>(
 		self,
-	) -> (SignalWeak<T, impl 'a + UnmanagedSignal<T, SR>, SR>, Self)
+	) -> (SignalWeak<T, impl 'a + UnmanagedSignal<T, SR>, SR, A>, Self)
 	where
 		S: 'a,
 	{
@@ -261,7 +295,7 @@ impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef> Si
 	#[must_use]
 	pub fn into_dyn_read_only_and_self<'a>(
 		self,
-	) -> (SignalWeakDyn<'a, T, SR>, SignalWeakDynCell<'a, T, SR>)
+	) -> (SignalWeakDyn<'a, T, SR, A>, SignalWeakDynCell<'a, T, SR, A>)
 	where
 		S: 'a,
 	{
@@ -269,12 +303,12 @@ impl<T: ?Sized, S: Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntimeRef> Si
 	}
 }
 
-impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef> SignalWeakDynCell<'a, T, SR> {
+impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef, A: StaticAllocator> SignalWeakDynCell<'a, T, SR, A> {
 	/// Obscures the cell API, allowing only reads and subscriptions.
 	///
 	/// Since 0.1.2.
 	#[must_use]
-	pub fn into_read_only(self) -> SignalWeakDyn<'a, T, SR> {
+	pub fn into_read_only(self) -> SignalWeakDyn<'a, T, SR, A> {
 		unsafe {
 			//SAFETY: Prevents dropping of the original `Weak`,
 			//        so that the net count doesn't change.
@@ -289,7 +323,7 @@ impl<'a, T: 'a + ?Sized, SR: 'a + SignalsRuntimeRef> SignalWeakDynCell<'a, T, SR
 	///
 	/// Since 0.1.2.
 	#[must_use]
-	pub fn into_read_only_and_self(self) -> (SignalWeakDyn<'a, T, SR>, Self) {
+	pub fn into_read_only_and_self(self) -> (SignalWeakDyn<'a, T, SR, A>, Self) {
 		(self.clone().into_read_only(), self)
 	}
 }
