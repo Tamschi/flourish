@@ -214,7 +214,8 @@ impl<Eager: ?Sized, Lazy, SR: SignalsRuntimeRef> RawSignal<Eager, Lazy, SR> {
 								>(Box::leak(Box::new(BTreeMap::<
 									CallbackTable<(), SR::CallbackTableTypes>,
 									Pin<Box<CallbackTable<(), SR::CallbackTableTypes>>>,
-								>::new())))
+								>::new(
+								))))
 								.cast::<()>(),
 							)),
 							Entry::Occupied(cached) => cached.into_mut(),

@@ -410,12 +410,13 @@ impl ASignalsRuntime {
 				if borrow
 					.stale_queue
 					.replace(Stale { symbol, flush })
-					.is_none() && borrow
-					.interdependencies
-					.subscribers_by_dependency
-					.entry(symbol)
-					.or_default()
-					.is_empty()
+					.is_none()
+					&& borrow
+						.interdependencies
+						.subscribers_by_dependency
+						.entry(symbol)
+						.or_default()
+						.is_empty()
 				{
 					// The dependency wasn't marked stale yet and also won't update, so recurse.
 					// Note that flushing is propagated during the refresh instead!
@@ -905,7 +906,8 @@ unsafe impl SignalsRuntimeRef for &ASignalsRuntime {
 					.interdependencies
 					.all_by_dependent
 					.entry(dependent)
-					.or_default() - &[id].into(),
+					.or_default()
+					- &[id].into(),
 				&lock,
 				borrow,
 			);
