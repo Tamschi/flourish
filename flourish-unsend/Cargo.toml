@@ -1,6 +1,6 @@
 [package]
 name = "flourish-unsend"
-version = "0.2.0"
+version = "0.2.1"
 authors = ["Tamme Schichler <tamme@schichler.dev>"]
 edition = "2021"
 rust-version = "1.88"

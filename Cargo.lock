@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "flourish"
-version = "0.2.0+0.1-compatible"
+version = "0.2.1+0.1-compatible"
 dependencies = [
  "futures-channel",
  "futures-lite",
@@ -83,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "flourish-unsend"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures-channel",
  "futures-lite",
