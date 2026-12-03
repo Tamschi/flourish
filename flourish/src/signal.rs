@@ -11,7 +11,6 @@ use std::{
 	sync::atomic::{AtomicUsize, Ordering},
 };
 
-use futures_lite::FutureExt as _;
 use isoprenoid::runtime::{CallbackTableTypes, Propagation, SignalsRuntimeRef};
 use tap::Conv;
 
@@ -1576,8 +1575,7 @@ impl<T: ?Sized + Send, S: ?Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntim
 		private::DetachedFuture(
 			Box::pin(async move {
 				if let Some(this) = this.upgrade() {
-					//FIXME: Likely <https://github.com/rust-lang/rust/issues/100013>.
-					this.set_if_distinct_eager(new_value).boxed().await
+					this.set_if_distinct_eager(new_value).await
 				} else {
 					Err(new_value)
 				}
@@ -1601,8 +1599,7 @@ impl<T: ?Sized + Send, S: ?Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntim
 		private::DetachedFuture(
 			Box::pin(async move {
 				if let Some(this) = this.upgrade() {
-					//FIXME: Likely <https://github.com/rust-lang/rust/issues/100013>.
-					this.replace_if_distinct_eager(new_value).boxed().await
+					this.replace_if_distinct_eager(new_value).await
 				} else {
 					Err(new_value)
 				}
@@ -1623,8 +1620,7 @@ impl<T: ?Sized + Send, S: ?Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntim
 		private::DetachedFuture(
 			Box::pin(async move {
 				if let Some(this) = this.upgrade() {
-					//FIXME: Likely <https://github.com/rust-lang/rust/issues/100013>.
-					this.set_eager(new_value).boxed().await
+					this.set_eager(new_value).await
 				} else {
 					Err(new_value)
 				}
@@ -1645,8 +1641,7 @@ impl<T: ?Sized + Send, S: ?Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntim
 		private::DetachedFuture(
 			Box::pin(async move {
 				if let Some(this) = this.upgrade() {
-					//FIXME: Likely <https://github.com/rust-lang/rust/issues/100013>.
-					this.replace_eager(new_value).boxed().await
+					this.replace_eager(new_value).await
 				} else {
 					Err(new_value)
 				}
@@ -1670,8 +1665,7 @@ impl<T: ?Sized + Send, S: ?Sized + UnmanagedSignalCell<T, SR>, SR: SignalsRuntim
 		private::DetachedFuture(
 			Box::pin(async move {
 				if let Some(this) = this.upgrade() {
-					//FIXME: Likely <https://github.com/rust-lang/rust/issues/100013>.
-					this.update_eager(update).boxed().await
+					this.update_eager(update).await
 				} else {
 					Err(update)
 				}

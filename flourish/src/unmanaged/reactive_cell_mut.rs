@@ -397,9 +397,7 @@ impl<
 		});
 
 		private::DetachedFuture(Box::pin(async move {
-			//FIXME: Boxing seems to be currently required because of <https://github.com/rust-lang/rust/issues/100013>?
-			use futures_lite::FutureExt;
-			f.boxed().await.ok();
+			f.await.ok();
 			Arc::try_unwrap(r)
 				.map_err(|_| ())
 				.expect("The `Arc`'s clone is dropped in the previous line.")
@@ -443,9 +441,7 @@ impl<
 		});
 
 		private::DetachedFuture(Box::pin(async move {
-			//FIXME: Boxing seems to be currently required because of <https://github.com/rust-lang/rust/issues/100013>?
-			use futures_lite::FutureExt;
-			f.boxed().await.ok();
+			f.await.ok();
 			Arc::try_unwrap(r)
 				.map_err(|_| ())
 				.expect("The `Arc`'s clone is dropped in the previous line.")
@@ -481,9 +477,7 @@ impl<
 		});
 
 		private::DetachedFuture(Box::pin(async move {
-			//FIXME: Boxing seems to be currently required because of <https://github.com/rust-lang/rust/issues/100013>?
-			use futures_lite::FutureExt;
-			f.boxed().await.ok();
+			f.await.ok();
 			Arc::try_unwrap(r)
 				.map_err(|_| ())
 				.expect("The `Arc`'s clone is dropped in the previous line.")
@@ -522,9 +516,7 @@ impl<
 		});
 
 		private::DetachedFuture(Box::pin(async move {
-			//FIXME: Boxing seems to be currently required because of <https://github.com/rust-lang/rust/issues/100013>?
-			use futures_lite::FutureExt;
-			f.boxed().await.ok();
+			f.await.ok();
 			Arc::try_unwrap(r)
 				.map_err(|_| ())
 				.expect("The `Arc`'s clone is dropped in the previous line.")
@@ -560,9 +552,7 @@ impl<
 			}
 		});
 		private::DetachedFuture(Box::pin(async move {
-			//FIXME: Boxing seems to be currently required because of <https://github.com/rust-lang/rust/issues/100013>?
-			use futures_lite::FutureExt;
-			f.boxed().await.map_err(|_| {
+			f.await.map_err(|_| {
 				Arc::try_unwrap(update)
 					.map_err(|_| ())
 					.expect("The `Arc`'s clone is dropped in the previous line.")
