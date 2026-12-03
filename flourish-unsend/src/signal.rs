@@ -572,7 +572,7 @@ impl<T, SR: SignalsRuntimeRef> Signal<T, Opaque, SR> {
 	/// # }
 	/// ```
 	pub fn cell_cyclic<'a>(
-		make_initial_value: impl 'a + FnOnce(&SignalWeakDynCell<'a, T, SR>) -> T,
+		make_initial_value: impl FnOnce(&SignalWeakDynCell<'a, T, SR>) -> T,
 	) -> SignalArc<T, impl 'a + Sized + UnmanagedSignalCell<T, SR>, SR>
 	where
 		T: 'a,
@@ -611,7 +611,7 @@ impl<T, SR: SignalsRuntimeRef> Signal<T, Opaque, SR> {
 	/// # }
 	/// ```
 	pub fn cell_cyclic_with_runtime<'a>(
-		make_initial_value: impl 'a + FnOnce(&SignalWeakDynCell<'a, T, SR>) -> T,
+		make_initial_value: impl FnOnce(&SignalWeakDynCell<'a, T, SR>) -> T,
 		runtime: SR,
 	) -> SignalArc<T, impl 'a + Sized + UnmanagedSignalCell<T, SR>, SR>
 	where
